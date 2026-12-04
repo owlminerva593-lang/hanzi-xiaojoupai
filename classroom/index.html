@@ -68,7 +68,7 @@
 
 	<script src="index.js?v=61996ac10f1e"></script>
 	<script>
-	const config = {"args":[],"canvasResizePolicy":2,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.wasm":43699190,"index.pck?v=607571455cb3":17929712},"focusCanvas":true,"gdextensionLibs":[],"mainPack":"index.pck?v=607571455cb3"};
+	const config = {"args":[],"canvasResizePolicy":2,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.wasm":43699190,"classroom.13f2a45d8ae6.pck":17971008},"focusCanvas":true,"gdextensionLibs":[],"mainPack":"classroom.13f2a45d8ae6.pck"};
 	const threads = false;
 
 	(function () {
@@ -98,14 +98,18 @@
 		let phase = "engine";
 		let timer;
 		let ready = false;
+		let timedOut = false;
 		const phases = {
 			engine: ["正在加载游戏引擎", "游戏引擎未能启动。请重新打开课堂版。（E01）"],
 			pack: ["正在下载课堂内容", "课堂内容未能下载。请确认网络后重试。（E02）"],
-			game: ["正在打开游戏菜单", "游戏菜单未能打开。请重试课堂版。（E03）"],
+			game: ["正在启动课堂", "课堂场景未能启动。请重试课堂版。（E03-A）"],
+			scene: ["正在读取题库", "题库或界面字体未能初始化。请重试课堂版。（E03-B）"],
+			menu: ["正在打开游戏菜单", "菜单未能创建。请重试课堂版。（E03-C）"],
 		};
 
-		function showRecovery(message) {
-			if (!recovery.hidden) return;
+		function showRecovery(message, waitForStartup = false) {
+			if (!recovery.hidden && !timedOut) return;
+			timedOut = waitForStartup;
 			clearTimeout(timer);
 			loading.hidden = true;
 			detail.textContent = message;
@@ -118,14 +122,14 @@
 			clearTimeout(timer);
 			timer = setTimeout(() => {
 				if (document.hidden) resetTimeout();
-				else showRecovery(phases[phase][1]);
+				else showRecovery(phases[phase][1], true);
 			}, 60000);
 		}
 
 		function setPhase(name) {
 			phase = name;
 			title.textContent = phases[name][0];
-			progress.hidden = name === "game";
+			progress.hidden = name !== "engine" && name !== "pack";
 			progress.removeAttribute("value");
 			resetTimeout();
 		}
@@ -136,11 +140,18 @@
 			showRecovery("浏览器中断了图形渲染。请重试课堂版。（G02）");
 		}, {capture: true});
 
-		window.addEventListener("classroom-ready", () => {
+		window.classroomStartup = step => {
+			if (step === "scene" || step === "menu") {
+				if (recovery.hidden) setPhase(step);
+				return;
+			}
+			if (step !== "ready" || (!recovery.hidden && !timedOut)) return;
 			ready = true;
 			clearTimeout(timer);
 			loading.hidden = true;
-		}, {once: true});
+			recovery.hidden = true;
+			canvas.removeAttribute("inert");
+		};
 
 		async function startClassroom() {
 			start.hidden = true;
@@ -157,7 +168,7 @@
 					...config,
 					canvas,
 					onProgress(current, total) {
-						if (!recovery.hidden || ready || phase === "game") return;
+						if (!recovery.hidden || (phase !== "engine" && phase !== "pack")) return;
 						if (total > 0) {
 							progress.max = total;
 							progress.value = current;
