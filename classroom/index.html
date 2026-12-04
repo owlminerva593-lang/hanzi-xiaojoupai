@@ -21,7 +21,7 @@
 			padding: 1rem; box-sizing: border-box;
 		}
 		#status { background: #161d32; }
-		#status[hidden], #graphics-recovery[hidden] { display: none; }
+		[hidden] { display: none !important; }
 		#status-splash { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: .28; }
 		#graphics-recovery { background: #101628ed; z-index: 3; }
 		.web-card {
@@ -33,13 +33,13 @@
 		.web-card p { margin: .65rem 0; color: #f1e6f5; line-height: 1.55; }
 		#status-progress { display: block; width: 100%; height: 1rem; margin: 1rem 0; accent-color: #ffdf88; }
 		.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem; margin-top: .95rem; }
-		.actions a {
+		.actions a, .actions button {
 			display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
 			min-height: 44px; padding: .5rem .9rem; border: 1px solid #ffdf88; border-radius: .55rem;
-			color: #fff5dd; font: 600 1rem system-ui, sans-serif; text-decoration: none;
+			color: #fff5dd; font: 600 1rem system-ui, sans-serif; text-decoration: none; cursor: pointer;
 		}
 		.actions .primary { background: #ffdf88; color: #24203a; }
-		.actions a:focus-visible { outline: 3px solid #a2f2d1; outline-offset: 3px; }
+		.actions :focus-visible { outline: 3px solid #a2f2d1; outline-offset: 3px; }
 	</style>
 </head>
 <body>
@@ -49,9 +49,9 @@
 	<div id="status" aria-live="polite">
 		<img id="status-splash" src="index.png" alt="">
 		<div class="web-card">
-			<h1>正在加载课堂版</h1>
-			<progress id="status-progress" aria-label="加载进度"></progress>
-			<div class="actions"><a href="../?compat=tablet">直接进入兼容版</a></div>
+			<h1 id="status-title">HSK 课堂版</h1>
+			<progress id="status-progress" aria-label="加载进度" hidden></progress>
+			<div class="actions"><button id="start-classroom" class="primary" type="button" hidden>开始课堂版</button></div>
 		</div>
 	</div>
 
@@ -59,26 +59,26 @@
 		aria-describedby="graphics-detail" hidden>
 		<div class="web-card">
 			<h1 id="graphics-title">课堂版暂时无法显示</h1>
-			<p id="graphics-detail">可以进入兼容版继续练习。</p>
+			<p id="graphics-detail"></p>
 			<div class="actions">
-				<a id="graphics-compat" class="primary" href="../?compat=tablet">进入兼容版</a>
-				<a id="graphics-retry" href="?graphics=lite">用低画质重试</a>
+				<a id="graphics-retry" class="primary" href="?graphics=lite">重试课堂版</a>
 			</div>
 		</div>
 	</div>
 
-	<script src="index.js"></script>
+	<script src="index.js?v=61996ac10f1e"></script>
 	<script>
-	const config = {"args":[],"canvasResizePolicy":2,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"mainPack":"index.pck?v=3e28f9e51c05","fileSizes":{"index.pck?v=3e28f9e51c05":17929424,"index.wasm":43699190},"focusCanvas":true,"gdextensionLibs":[]};
+	const config = {"args":[],"canvasResizePolicy":2,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.wasm":43699190,"index.pck?v=607571455cb3":17929712},"focusCanvas":true,"gdextensionLibs":[],"mainPack":"index.pck?v=607571455cb3"};
 	const threads = false;
 
 	(function () {
 		const canvas = document.getElementById("canvas");
 		const loading = document.getElementById("status");
+		const title = document.getElementById("status-title");
 		const progress = document.getElementById("status-progress");
+		const start = document.getElementById("start-classroom");
 		const recovery = document.getElementById("graphics-recovery");
 		const detail = document.getElementById("graphics-detail");
-		const compatible = document.getElementById("graphics-compat");
 		const retry = document.getElementById("graphics-retry");
 		const parameters = new URLSearchParams(location.search);
 		const lowGraphics = parameters.get("graphics") === "lite";
@@ -87,52 +87,105 @@
 		const retryURL = new URL(location.href);
 		retryURL.searchParams.set("graphics", "lite");
 		retry.href = retryURL.href;
-		if (lowGraphics) retry.textContent = "重新载入课堂版";
-
 		if (touchDevice || lowGraphics) {
 			// Keep a fixed drawing buffer while rotating or scaling the tablet.
-			canvas.width = lowGraphics ? 800 : 1024;
-			canvas.height = lowGraphics ? 450 : 576;
+			canvas.width = lowGraphics ? 800 : 960;
+			canvas.height = lowGraphics ? 450 : 540;
 			canvas.classList.add("tablet");
 			config.canvasResizePolicy = 0;
 		}
 
+		let phase = "engine";
+		let timer;
+		let ready = false;
+		const phases = {
+			engine: ["正在加载游戏引擎", "游戏引擎未能启动。请重新打开课堂版。（E01）"],
+			pack: ["正在下载课堂内容", "课堂内容未能下载。请确认网络后重试。（E02）"],
+			game: ["正在打开游戏菜单", "游戏菜单未能打开。请重试课堂版。（E03）"],
+		};
+
 		function showRecovery(message) {
 			if (!recovery.hidden) return;
+			clearTimeout(timer);
 			loading.hidden = true;
 			detail.textContent = message;
 			recovery.hidden = false;
-			compatible.focus();
+			canvas.setAttribute("inert", "");
+			retry.focus();
+		}
+
+		function resetTimeout() {
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				if (document.hidden) resetTimeout();
+				else showRecovery(phases[phase][1]);
+			}, 60000);
+		}
+
+		function setPhase(name) {
+			phase = name;
+			title.textContent = phases[name][0];
+			progress.hidden = name === "game";
+			progress.removeAttribute("value");
+			resetTimeout();
 		}
 
 		canvas.addEventListener("webglcontextlost", event => {
 			event.preventDefault();
 			event.stopImmediatePropagation();
-			showRecovery("浏览器中断了图形渲染。可以进入兼容版继续练习，或重新载入课堂版。");
+			showRecovery("浏览器中断了图形渲染。请重试课堂版。（G02）");
 		}, {capture: true});
 
-		try {
-			const missing = Engine.getMissingFeatures({threads});
-			if (missing.length) {
-				showRecovery("当前浏览器缺少课堂版所需的图形支持。可以进入兼容版继续练习。");
-				return;
-			}
-			const engine = new Engine(config);
-			engine.startGame({
-				canvas,
-				onProgress(current, total) {
-					if (total > 0) {
-						progress.value = current;
-						progress.max = total;
-					}
-				},
-			}).then(() => { loading.hidden = true; }).catch(error => {
+		window.addEventListener("classroom-ready", () => {
+			ready = true;
+			clearTimeout(timer);
+			loading.hidden = true;
+		}, {once: true});
+
+		async function startClassroom() {
+			start.hidden = true;
+			try {
+				// Avoid allocating a second WebGL context on touch devices.
+				const missing = !window.WebAssembly || !window.fetch || !window.WebGL2RenderingContext ||
+					(!touchDevice && Engine.getMissingFeatures({threads}).length > 0);
+				if (missing) {
+					showRecovery("当前浏览器无法启动课堂版。请用系统浏览器打开二维码。（G01）");
+					return;
+				}
+				setPhase("engine");
+				const engine = new Engine({
+					...config,
+					canvas,
+					onProgress(current, total) {
+						if (!recovery.hidden || ready || phase === "game") return;
+						if (total > 0) {
+							progress.max = total;
+							progress.value = current;
+						}
+						resetTimeout();
+					},
+					onExit() {
+						if (!ready) showRecovery("游戏引擎在启动时退出。请重试课堂版。（E04）");
+					},
+				});
+				await engine.init(config.executable);
+				if (!recovery.hidden) return;
+				setPhase("pack");
+				await engine.preloadFile(config.mainPack || "index.pck", "index.pck");
+				if (!recovery.hidden) return;
+				setPhase("game");
+				await engine.start({args: ["--main-pack", "index.pck", ...config.args]});
+			} catch (error) {
 				console.error(error);
-				showRecovery("课堂版加载失败。可以重试，或进入兼容版继续练习。");
-			});
-		} catch (error) {
-			console.error(error);
-			showRecovery("课堂版加载失败。可以重试，或进入兼容版继续练习。");
+				showRecovery(phases[phase][1]);
+			}
+		}
+
+		if (touchDevice) {
+			start.hidden = false;
+			start.addEventListener("click", startClassroom, {once: true});
+		} else {
+			startClassroom();
 		}
 	}());
 	</script>
